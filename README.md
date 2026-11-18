@@ -34,7 +34,7 @@ flowchart LR
     subgraph cluster["EKS cluster"]
         svc --> pods["vLLM replicas<br/>(Deployment)"]
         pods -- "/metrics" --> prom["Prometheus"]
-        prom -- "vllm:num_requests_waiting" --> keda["KEDA ScaledObject"]
+        prom -- "vllm:num_requests_running + waiting" --> keda["KEDA ScaledObject"]
         keda -- "replicas" --> pods
         pods -. "Pending pod<br/>nvidia.com/gpu" .-> karp["Karpenter"]
         dcgm["DCGM exporter"] --> prom
@@ -69,7 +69,8 @@ scale-to-zero.
 ## How a request scales the cluster
 
 1. Traffic rises; vLLM's continuous batching fills up and requests start to queue.
-   `vllm:num_requests_waiting` goes above `waiting_per_pod`.
+   Requests in flight (`vllm:num_requests_running + vllm:num_requests_waiting`) go above
+   `inflight_per_pod` × replicas.
 2. KEDA raises the Deployment's replica count (one pod per two minutes, so a new replica
    can warm up before the next is added).
 3. The new pod requests `nvidia.com/gpu` and tolerates the GPU taint. No node fits, so it
@@ -136,10 +137,16 @@ and [`k8s-observability-stack`](https://github.com/ozy31/k8s-observability-stack
 
 ## Design decisions
 
-**Scale on queue depth, not GPU utilization.** vLLM keeps the GPU busy and pre-allocates
-memory for KV cache, so utilization and memory sit high whether the server is coping or
-not. Requests waiting in the scheduler queue is the signal that users are about to see
-latency. Both metrics are still collected for dashboards and cost alerts.
+**Scale on requests in flight, not GPU utilization.** vLLM keeps the GPU busy and
+pre-allocates memory for KV cache, so utilization and memory sit high whether the server
+is coping or not. Load is what users feel, so the trigger is requests in flight (running +
+waiting) per replica. Both GPU metrics are still collected for dashboards and cost alerts.
+
+Waiting requests alone are not a safe trigger: adding replicas moves requests from waiting
+to running, the waiting count drops, and the HPA scales back down under unchanged load.
+A local load test of this exact ScaledObject showed it (3 → 2 replicas with 8 users still
+active); running + waiting fixed it. Write-up and data:
+[I Autoscaled My LLM on Queue Depth. It Scaled Down Under Full Load](https://dev.to/ozy31/i-autoscaled-my-llm-on-queue-depth-it-scaled-down-under-full-load-5do5).
 
 **Taint every GPU node.** Without the taint a DaemonSet-heavy cluster or a careless
 Deployment will happily schedule CPU pods onto a $30/hour p5 and keep it alive.

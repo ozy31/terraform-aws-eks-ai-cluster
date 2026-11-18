@@ -44,7 +44,7 @@ resource "helm_release" "this" {
       enabled         = var.autoscaling.enabled
       minReplicas     = var.autoscaling.min_replicas
       maxReplicas     = var.autoscaling.max_replicas
-      waitingPerPod   = var.autoscaling.waiting_per_pod
+      inflightPerPod  = var.autoscaling.inflight_per_pod
       prometheusUrl   = var.autoscaling.prometheus_url
       cooldownSeconds = var.autoscaling.cooldown_seconds
       wakeQuery       = var.autoscaling.wake_query != null ? var.autoscaling.wake_query : ""

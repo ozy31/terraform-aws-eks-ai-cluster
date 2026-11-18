@@ -85,9 +85,12 @@ variable "autoscaling" {
     min_replicas      0 enables scale-to-zero. Cheapest, but the first request after idle waits for a
                       GPU node and a model load (minutes). Keep >= 1 for latency-sensitive traffic.
     max_replicas      Upper bound; the NodePool gpu_limit is the second guardrail.
-    waiting_per_pod   Target number of queued requests per replica (vllm:num_requests_waiting).
+    inflight_per_pod  Target requests in flight (running + waiting) per replica. Measure it: load test
+                      one replica and take the concurrency where TTFT is still acceptable. The default
+                      is a placeholder, not a tuned value.
     prometheus_url    In-cluster Prometheus the ScaledObject queries.
-    cooldown_seconds  Idle time before scaling to zero.
+    cooldown_seconds  Idle time before scaling to zero. Only used when min_replicas = 0; KEDA ignores
+                      it otherwise, and scale-down pacing comes from the HPA behavior in the chart.
     wake_query        PromQL returning > 0 when requests arrive upstream (for example a gateway
                       request-rate counter). Required for min_replicas = 0: a scaled-to-zero vLLM
                       exports no queue metric, so nothing else can wake it.
@@ -96,7 +99,7 @@ variable "autoscaling" {
     enabled          = optional(bool, true)
     min_replicas     = optional(number, 1)
     max_replicas     = optional(number, 4)
-    waiting_per_pod  = optional(number, 5)
+    inflight_per_pod = optional(number, 8)
     prometheus_url   = optional(string, "http://kube-prometheus-stack-prometheus.monitoring.svc:9090")
     cooldown_seconds = optional(number, 900)
     wake_query       = optional(string)
@@ -106,6 +109,11 @@ variable "autoscaling" {
   validation {
     condition     = var.autoscaling.min_replicas >= 0 && var.autoscaling.max_replicas >= max(var.autoscaling.min_replicas, 1)
     error_message = "autoscaling.max_replicas must be >= max(min_replicas, 1)."
+  }
+
+  validation {
+    condition     = var.autoscaling.inflight_per_pod > 0
+    error_message = "autoscaling.inflight_per_pod must be > 0."
   }
 
   validation {

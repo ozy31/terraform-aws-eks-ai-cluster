@@ -24,7 +24,7 @@ autoscaling:
   enabled: true
   minReplicas: 1
   maxReplicas: 4
-  waitingPerPod: 5
+  inflightPerPod: 8
   prometheusUrl: http://kube-prometheus-stack-prometheus.monitoring.svc:9090
   cooldownSeconds: 900
   wakeQuery: ""

@@ -12,7 +12,10 @@ spec:
   minReplicaCount: {{ $a.minReplicas }}
   maxReplicaCount: {{ $a.maxReplicas }}
   pollingInterval: 15
+  {{- if eq (int $a.minReplicas) 0 }}
+  # Only applies to the 1 -> 0 step; KEDA ignores it when minReplicaCount >= 1.
   cooldownPeriod: {{ $a.cooldownSeconds }}
+  {{- end }}
   advanced:
     horizontalPodAutoscalerConfig:
       behavior:
@@ -30,15 +33,18 @@ spec:
               value: 1
               periodSeconds: 300
   triggers:
-    # Requests queued inside vLLM because the KV cache or batch is full. CPU and
-    # GPU utilization are poor signals for LLM serving; queue depth is not.
+    # Requests in flight (running + waiting) per replica. CPU and GPU utilization are
+    # poor signals for LLM serving. Waiting alone is not enough either: new replicas move
+    # requests from waiting to running, the waiting count drops, and the HPA scales back
+    # down under unchanged load. Running + waiting does not move when replicas are added.
     - type: prometheus
       metadata:
         serverAddress: {{ $a.prometheusUrl | quote }}
         query: >-
-          sum(vllm:num_requests_waiting{namespace="{{ .Release.Namespace }}",model_name="{{ .Values.model.servedName }}"})
+          sum(vllm:num_requests_running{namespace="{{ .Release.Namespace }}",model_name="{{ .Values.model.servedName }}"}
+          + vllm:num_requests_waiting{namespace="{{ .Release.Namespace }}",model_name="{{ .Values.model.servedName }}"})
           or vector(0)
-        threshold: {{ $a.waitingPerPod | quote }}
+        threshold: {{ $a.inflightPerPod | quote }}
         activationThreshold: "0"
     {{- with $a.wakeQuery }}
     # With zero replicas vLLM exports nothing, so the queue trigger can never fire.
